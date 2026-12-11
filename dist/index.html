@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Explore how API outages and latency affect customer journeys.">
+  <title>API Dependency Simulator</title>
+  <script src="./theme.js"></script>
+  <link rel="stylesheet" href="./style.css">
+  <script defer src="./vendor/ace/ace.js"></script>
+  <script defer src="./vendor/ace/mode-json.js"></script>
+  <script defer src="./vendor/ace/theme-tomorrow_night.js"></script>
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span> API Dependency Simulator</div>
+      <div class="file-actions">
+        <button id="export-json" class="button quiet" type="button" disabled>Export JSON</button>
+        <button id="load-json" class="button" type="button">Load JSON</button>
+        <button id="edit-diagram" class="button accent" type="button" disabled>Edit diagram</button>
+        <details id="settings" class="settings">
+          <summary class="button settings-toggle" aria-label="Settings" title="Settings"><span aria-hidden="true">⚙︎</span></summary>
+          <div class="settings-panel">
+            <label class="theme-control">Theme
+              <select id="theme-select">
+                <option value="system">System</option>
+                <option value="light">Light</option>
+                <option value="dark">Dark</option>
+              </select>
+            </label>
+            <button id="open-spec" class="button quiet" type="button">JSON spec</button>
+          </div>
+        </details>
+        <input id="json-file" type="file" accept=".json,application/json" hidden>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell">
+    <div class="intro">
+      <div class="intro-copy">
+        <h1 id="diagram-title">API dependency map</h1>
+        <p>Select a service to simulate an outage or add latency.</p>
+      </div>
+      <span id="source-name" class="source"><span aria-hidden="true">{ }</span> diagram.json</span>
+    </div>
+    <p id="file-error" role="alert" hidden></p>
+
+    <div id="workspace" hidden>
+      <section class="scenario-bar" aria-label="Scenario controls">
+        <div class="scenario-group">
+          <span class="control-label" id="presets-label">Scenarios</span>
+          <div id="presets" aria-labelledby="presets-label" class="presets"></div>
+        </div>
+        <div class="scenario-group cache-group">
+          <span class="control-label" id="cache-label">Cache</span>
+          <div class="segmented" role="group" aria-labelledby="cache-label">
+            <button id="warm-cache" type="button" aria-pressed="true">Warm</button>
+            <button id="cold-cache" type="button" aria-pressed="false">Cold</button>
+          </div>
+          <button id="reset" class="button quiet" type="button">Reset</button>
+        </div>
+      </section>
+
+      <div class="operation-bar">
+        <label for="operation-filter">Operation</label>
+        <select id="operation-filter"><option value="">All operations</option></select>
+        <label for="journey-filter">Journey</label>
+        <select id="journey-filter"><option value="">All journeys</option></select>
+        <button id="clear-operation-filter" class="button quiet" type="button" hidden>Clear filter</button>
+        <span id="operation-scope" hidden>Simulates the selected operation and its downstream calls.</span>
+      </div>
+
+      <div class="workbench">
+        <section class="panel diagram-panel" aria-labelledby="map-title">
+          <div class="panel-header"><h2 id="map-title">Dependency map</h2><span id="graph-count"></span></div>
+          <div id="graph-scroll" class="graph-scroll" tabindex="0" aria-label="Scrollable dependency map">
+            <div id="graph" class="graph">
+              <canvas id="connections" aria-hidden="true"></canvas>
+              <div id="layers" class="layers"></div>
+              <canvas id="connection-highlight" aria-hidden="true"></canvas>
+              <div id="connection-tooltip" class="connection-tooltip" role="tooltip" hidden></div>
+            </div>
+          </div>
+          <div class="legend" aria-label="Map legend">
+            <span data-color="healthy">Healthy</span>
+            <span data-color="slow">Slowed</span>
+            <span data-color="cached">Cache</span>
+            <span data-color="degraded">Degraded</span>
+            <span data-color="stale">Stale cache</span>
+            <span data-color="failed">Blocked / down</span>
+            <span data-color="idle">Skipped</span>
+          </div>
+          <div class="cache-legend" aria-label="Cache icon legend">
+            <span data-cache-indicator="fresh"><i class="cache-icon" aria-hidden="true"></i> Available</span>
+            <span data-cache-indicator="hit"><i class="cache-icon" aria-hidden="true"></i> Cache hit</span>
+            <span data-cache-indicator="stale"><i class="cache-icon" aria-hidden="true"></i> Stale cache</span>
+            <span data-cache-indicator="offline"><i class="cache-icon" aria-hidden="true"></i> Unavailable</span>
+          </div>
+        </section>
+
+        <aside class="panel inspector" aria-labelledby="inspector-title">
+          <div class="panel-header">
+            <h2 id="inspector-title">Service inspector</h2>
+            <button id="edit-service" class="button" type="button">Edit service</button>
+          </div>
+          <div class="inspector-body">
+            <div id="selection" class="selection"></div>
+            <form id="fault-form">
+              <fieldset>
+                <legend class="control-label">Simulate service condition</legend>
+                <div class="fault-options">
+                  <label><input type="radio" name="mode" value="healthy"><span>Normal</span></label>
+                  <label><input type="radio" name="mode" value="delay"><span>Add latency</span></label>
+                  <label><input type="radio" name="mode" value="down"><span>Outage</span></label>
+                </div>
+              </fieldset>
+              <label id="delay-field" class="delay-field" hidden>Added latency (ms)
+                <input id="delay" type="number" min="1" max="10000" step="1" value="300" required disabled>
+              </label>
+              <div class="fault-actions">
+                <button class="button primary" type="submit">Apply condition</button>
+                <button id="clear-condition" class="button" type="button" disabled>Clear condition</button>
+              </div>
+              <p id="fault-note" class="fault-note"></p>
+            </form>
+            <div id="operation-details" class="operation-details"></div>
+          </div>
+        </aside>
+      </div>
+
+      <section class="panel cache-timeline" aria-labelledby="timeline-title">
+        <div class="panel-header timeline-header">
+          <div><h2 id="timeline-title">Cache timeline</h2><p>Advance time from the start of the scenario.</p></div>
+          <label class="time-input">Elapsed time <input id="elapsed-seconds" type="number" min="0" max="9007199254740991" step="1" value="0"> <span>sec</span></label>
+        </div>
+        <div class="timeline-body">
+          <div class="timeline-scale"><span>0 s</span><input id="elapsed-slider" type="range" min="0" max="1200" step="1" value="0" aria-label="Elapsed time on the cache timeline"><span id="timeline-end"></span></div>
+          <div id="cache-rows" class="cache-rows"></div>
+        </div>
+      </section>
+
+      <section class="panel outcomes" aria-labelledby="outcomes-title">
+        <div class="panel-header"><h2 id="outcomes-title">Journey outcomes</h2><span id="outcome-count"></span></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th scope="col" id="outcome-label">Journey</th><th scope="col" class="number" id="expected-tpm-heading">Expected TPM</th><th scope="col">Outcome</th><th scope="col" class="number">Simulated</th><th scope="col" class="number">Baseline</th><th scope="col">What happened</th></tr></thead>
+            <tbody id="journeys"></tbody>
+          </table>
+        </div>
+        <div class="panel-footer">Cache age is evaluated at the start of each simulated request. Outages return immediately.</div>
+      </section>
+      <section class="panel outcomes traffic-panel" aria-labelledby="traffic-title">
+        <div class="panel-header">
+          <div><h2 id="traffic-title">Operation traffic</h2><span id="traffic-scope"></span></div>
+          <div class="segmented" role="group" aria-label="Operation traffic filter">
+            <button id="traffic-deltas-only" type="button" aria-pressed="true" aria-controls="operation-traffic">Deltas only</button>
+            <button id="traffic-all" type="button" aria-pressed="false" aria-controls="operation-traffic">All operations</button>
+          </div>
+        </div>
+        <div class="table-wrap" tabindex="0" aria-label="Operation traffic table">
+          <table>
+            <thead><tr><th scope="col">Operation</th><th scope="col" class="number">Legacy TPM</th><th scope="col" class="number">Projected TPM</th><th scope="col" class="number">Delta TPM</th><th scope="col" class="number">Change</th></tr></thead>
+            <tbody id="operation-traffic"></tbody>
+          </table>
+        </div>
+        <div class="panel-footer" id="traffic-note"></div>
+      </section>
+      <p id="announcement" class="sr-only" role="status"></p>
+    </div>
+  </main>
+  <dialog id="diagram-editor" aria-labelledby="editor-title">
+    <div class="editor-header">
+      <div><h2 id="editor-title">Edit diagram</h2><p>Save a working copy in this browser or export the JSON to share.</p></div>
+      <button id="close-editor" class="button quiet" type="button" aria-label="Close editor">Close</button>
+    </div>
+    <div class="editor-tabs" aria-label="Diagram editing mode">
+      <button id="services-tab" class="button" type="button" aria-pressed="true">Services</button>
+      <button id="layers-tab" class="button" type="button" aria-pressed="false">Layers</button>
+      <button id="journeys-tab" class="button" type="button" aria-pressed="false">Journeys</button>
+      <button id="scenarios-tab" class="button" type="button" aria-pressed="false">Scenarios</button>
+      <button id="json-tab" class="button" type="button" aria-pressed="false">JSON</button>
+    </div>
+    <div id="editor-content" class="editor-content">
+      <p id="editor-error" role="alert" hidden></p>
+      <div id="services-editor">
+        <label class="editor-title-field">Diagram name <input id="diagram-name" type="text"></label>
+        <div class="editor-layout">
+          <nav aria-label="Diagram services">
+            <button id="add-service" class="button" type="button">Add service</button>
+            <div id="service-list" class="service-list"></div>
+          </nav>
+          <div id="service-editor"></div>
+        </div>
+      </div>
+      <section id="layers-editor" hidden></section>
+      <section id="journeys-editor" hidden></section>
+      <section id="scenarios-editor" hidden></section>
+      <section id="json-editor" hidden aria-labelledby="json-label">
+        <div class="definition-heading">
+          <h3 id="json-label">Diagram JSON</h3>
+          <button id="format-json" class="button" type="button">Format JSON</button>
+        </div>
+        <div id="json-code" hidden></div>
+        <textarea id="json-source" aria-labelledby="json-label" spellcheck="false" rows="20" wrap="off"></textarea>
+      </section>
+    </div>
+    <div class="editor-footer">
+      <button id="cancel-editor" class="button quiet" type="button">Cancel</button>
+      <button id="save-diagram" class="button accent" type="button">Save changes</button>
+    </div>
+  </dialog>
+  <dialog id="json-spec" aria-labelledby="spec-title">
+    <div class="editor-header">
+      <div><h2 id="spec-title">Diagram JSON spec</h2><p>Give this spec and the architecture diagram to an agent to generate a simulator file.</p></div>
+      <form method="dialog"><button class="button quiet" type="submit" aria-label="Close JSON spec">Close</button></form>
+    </div>
+    <div class="editor-content">
+      <textarea id="spec-text" aria-label="Copyable JSON specification" rows="20" readonly spellcheck="false"></textarea>
+    </div>
+    <div class="editor-footer spec-footer">
+      <span id="spec-status" role="status"></span>
+      <a class="button" href="./diagram-json-spec.md" download>Download Markdown</a>
+      <button id="copy-spec" class="button accent" type="button" disabled>Copy spec</button>
+    </div>
+  </dialog>
+</body>
+</html>

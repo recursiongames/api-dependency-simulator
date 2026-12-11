@@ -1,0 +1,51 @@
+{
+  "title": "Payments & Accounts",
+  "layers": [
+    { "id": "journeys", "label": "Customer journeys" },
+    { "id": "digital", "label": "Digital APIs" },
+    { "id": "domain", "label": "Domain APIs" }
+  ],
+  "nodes": [
+    { "id": "screen", "label": "Payments screen", "detail": "View payment activity", "layer": "journeys", "row": 1 },
+    { "id": "submit", "label": "Submit payment", "detail": "Make a credit card payment", "layer": "journeys", "row": 2 },
+    { "id": "digital-payments", "label": "Digital Payments", "detail": "Owns Payments Domain calls", "layer": "digital", "row": 1 },
+    { "id": "digital-accounts", "label": "Digital Accounts", "detail": "Owns Accounts Domain calls", "layer": "digital", "row": 2 },
+    { "id": "payments-domain", "label": "Payments Domain", "detail": "Payment history and posting", "layer": "domain", "row": 1 },
+    { "id": "accounts-domain", "label": "Accounts Domain", "detail": "Account data and eligibility", "layer": "domain", "row": 2 }
+  ],
+  "operations": [
+    { "id": "screen-load", "node": "screen", "label": "Payments screen", "baseMs": 18, "steps": [
+      [{ "to": "get-screen" }]
+    ] },
+    { "id": "submit-payment", "node": "submit", "label": "Submit payment", "baseMs": 20, "steps": [
+      [{ "to": "make-payment" }]
+    ] },
+    { "id": "get-screen", "node": "digital-payments", "label": "Load screen details", "baseMs": 24, "steps": [
+      [{ "to": "get-history" }, { "to": "get-summary", "optional": true }]
+    ] },
+    { "id": "make-payment", "node": "digital-payments", "label": "Validate and submit payment", "baseMs": 26, "steps": [
+      [{ "to": "verify-eligibility" }],
+      [{ "to": "post-payment" }]
+    ] },
+    { "id": "get-summary", "node": "digital-accounts", "label": "Read account summary", "baseMs": 14, "steps": [
+      [{ "to": "account-record", "fallbackCache": { "freshForSeconds": 300, "serveStaleForSeconds": 600, "readMs": 8 } }]
+    ] },
+    { "id": "verify-eligibility", "node": "digital-accounts", "label": "Verify live eligibility", "baseMs": 16, "steps": [
+      [{ "to": "account-eligibility" }]
+    ] },
+    { "id": "get-history", "node": "payments-domain", "label": "Read payment history", "legacyTpm": 800, "baseMs": 80, "cache": { "freshForSeconds": 120, "serveStaleForSeconds": 180, "readMs": 9 } },
+    { "id": "post-payment", "node": "payments-domain", "label": "Post payment", "legacyTpm": 220, "baseMs": 115 },
+    { "id": "account-record", "node": "accounts-domain", "label": "Read account record", "legacyTpm": 600, "baseMs": 65 },
+    { "id": "account-eligibility", "node": "accounts-domain", "label": "Check payment eligibility", "legacyTpm": 200, "baseMs": 75 }
+  ],
+  "journeys": [
+    { "operation": "screen-load", "expectedTpm": 1200 },
+    { "operation": "submit-payment", "expectedTpm": 240 }
+  ],
+  "presets": [
+    { "label": "Domain outage", "nodes": ["accounts-domain"], "mode": "down" },
+    { "label": "+300 ms delay", "nodes": ["accounts-domain"], "mode": "delay", "ms": 300 },
+    { "label": "Digital outage", "nodes": ["digital-accounts"], "mode": "down" },
+    { "label": "Both domains down", "nodes": ["accounts-domain", "payments-domain"], "mode": "down" }
+  ]
+}
